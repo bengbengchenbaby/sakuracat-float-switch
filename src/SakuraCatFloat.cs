@@ -16,6 +16,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -65,6 +66,8 @@ namespace SakuraCatFloat
         bool loadingNodes;
         bool latencyRefreshing;
         bool hasCollapsedPosition;
+        bool manualDragging;
+        bool clampingPosition;
         double collapsedTop;
         DockEdge dockEdge = DockEdge.None;
         string currentNode = "";
@@ -76,8 +79,9 @@ namespace SakuraCatFloat
         static readonly Color Muted = Color.FromRgb(83, 96, 93);
         static readonly Color Mint = Color.FromRgb(99, 231, 185);
         static readonly Color Glass = Color.FromArgb(214, 250, 249, 246);
-        const double DockThreshold = 40;
-        const double DockRevealSize = 18;
+        const double DockThreshold = 8;
+        const double DockRevealSize = 10;
+        const int DockAnimationMilliseconds = 260;
 
         enum DockEdge { None, Left, Top, Bottom }
 
@@ -105,8 +109,9 @@ namespace SakuraCatFloat
             autoHideTimer.Interval = TimeSpan.FromMilliseconds(650);
             autoHideTimer.Tick += delegate {
                 autoHideTimer.Stop();
-                if (dockEdge != DockEdge.None && !shell.IsMouseOver && (nodes == null || !nodes.IsDropDownOpen)) HideDocked();
+                if (dockEdge != DockEdge.None && !shell.IsMouseOver && (nodes == null || !nodes.IsDropDownOpen)) HideDocked(true);
             };
+            LocationChanged += delegate { KeepManualDragInsideWorkArea(); };
         }
 
         void BuildUi()
@@ -141,7 +146,7 @@ namespace SakuraCatFloat
             };
             shell.MouseEnter += delegate {
                 autoHideTimer.Stop();
-                if (dockEdge != DockEdge.None) RevealDocked();
+                if (dockEdge != DockEdge.None) RevealDocked(true);
             };
             shell.MouseLeave += delegate {
                 if (dockEdge != DockEdge.None) { autoHideTimer.Stop(); autoHideTimer.Start(); }
@@ -184,11 +189,17 @@ namespace SakuraCatFloat
                     if (e.ClickCount == 2) OpenSakura();
                     else {
                         try {
-                            if (dockEdge != DockEdge.None) RevealDocked();
+                            autoHideTimer.Stop();
+                            StopPositionAnimations();
+                            if (dockEdge != DockEdge.None) RevealDocked(false);
+                            manualDragging = true;
                             DragMove();
                         }
                         catch { }
-                        finally { EvaluateDockPosition(); }
+                        finally {
+                            manualDragging = false;
+                            EvaluateDockPosition();
+                        }
                     }
                 }
             };
@@ -343,36 +354,104 @@ namespace SakuraCatFloat
         void EvaluateDockPosition()
         {
             var area = SystemParameters.WorkArea;
+            ClampFullyVisible(area);
             if (Left <= area.Left + DockThreshold) Dock(DockEdge.Left);
             else if (Top <= area.Top + DockThreshold) Dock(DockEdge.Top);
             else if (Top + Height >= area.Bottom - DockThreshold) Dock(DockEdge.Bottom);
-            else { dockEdge = DockEdge.None; autoHideTimer.Stop(); }
+            else {
+                dockEdge = DockEdge.None;
+                autoHideTimer.Stop();
+                StopPositionAnimations();
+            }
         }
 
         void Dock(DockEdge edge)
         {
             autoHideTimer.Stop();
+            StopPositionAnimations();
             CollapsePanelForDock();
             dockEdge = edge;
-            HideDocked();
+            RevealDocked(false);
         }
 
-        void RevealDocked()
+        void RevealDocked(bool animate)
         {
+            if (dockEdge == DockEdge.None) return;
             var area = SystemParameters.WorkArea;
-            if (dockEdge == DockEdge.Left) Left = area.Left;
-            else if (dockEdge == DockEdge.Top) Top = area.Top;
-            else if (dockEdge == DockEdge.Bottom) Top = area.Bottom - Height;
+            if (dockEdge == DockEdge.Left) MoveLeft(area.Left, animate, true);
+            else if (dockEdge == DockEdge.Top) MoveTop(area.Top, animate, true);
+            else if (dockEdge == DockEdge.Bottom) MoveTop(area.Bottom - Height, animate, true);
         }
 
-        void HideDocked()
+        void HideDocked(bool animate)
         {
             if (dockEdge == DockEdge.None) return;
             CollapsePanelForDock();
             var area = SystemParameters.WorkArea;
-            if (dockEdge == DockEdge.Left) Left = area.Left - Width + DockRevealSize;
-            else if (dockEdge == DockEdge.Top) Top = area.Top - Height + DockRevealSize;
-            else if (dockEdge == DockEdge.Bottom) Top = area.Bottom - DockRevealSize;
+            if (dockEdge == DockEdge.Left) MoveLeft(area.Left - Width + DockRevealSize, animate, false);
+            else if (dockEdge == DockEdge.Top) MoveTop(area.Top - Height + DockRevealSize, animate, false);
+            else if (dockEdge == DockEdge.Bottom) MoveTop(area.Bottom - DockRevealSize, animate, false);
+        }
+
+        void KeepManualDragInsideWorkArea()
+        {
+            if (!manualDragging || clampingPosition) return;
+            ClampFullyVisible(SystemParameters.WorkArea);
+        }
+
+        void ClampFullyVisible(Rect area)
+        {
+            double targetLeft = Math.Max(area.Left, Math.Min(Left, area.Right - Width));
+            double targetTop = Math.Max(area.Top, Math.Min(Top, area.Bottom - Height));
+            if (Math.Abs(targetLeft - Left) < .1 && Math.Abs(targetTop - Top) < .1) return;
+            clampingPosition = true;
+            try {
+                Left = targetLeft;
+                Top = targetTop;
+            }
+            finally { clampingPosition = false; }
+        }
+
+        void StopPositionAnimations()
+        {
+            double currentLeft = Left;
+            double currentTop = Top;
+            BeginAnimation(LeftProperty, null);
+            BeginAnimation(TopProperty, null);
+            Left = currentLeft;
+            Top = currentTop;
+        }
+
+        void MoveLeft(double target, bool animate, bool revealing)
+        {
+            StopPositionAnimations();
+            if (!animate) { Left = target; return; }
+            AnimatePosition(LeftProperty, Left, target, revealing);
+        }
+
+        void MoveTop(double target, bool animate, bool revealing)
+        {
+            StopPositionAnimations();
+            if (!animate) { Top = target; return; }
+            AnimatePosition(TopProperty, Top, target, revealing);
+        }
+
+        void AnimatePosition(DependencyProperty property, double from, double target, bool revealing)
+        {
+            if (Math.Abs(from - target) < .1) return;
+            var easing = new CubicEase {
+                EasingMode = revealing ? EasingMode.EaseOut : EasingMode.EaseInOut
+            };
+            var animation = new DoubleAnimation(from, target, TimeSpan.FromMilliseconds(DockAnimationMilliseconds)) {
+                EasingFunction = easing,
+                FillBehavior = FillBehavior.Stop
+            };
+            animation.Completed += delegate {
+                BeginAnimation(property, null);
+                if (property == LeftProperty) Left = target;
+                else Top = target;
+            };
+            BeginAnimation(property, animation, HandoffBehavior.SnapshotAndReplace);
         }
 
         async Task RefreshAll(bool refreshChoices)

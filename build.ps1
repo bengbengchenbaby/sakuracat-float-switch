@@ -5,8 +5,18 @@ $outputDir = Join-Path $projectRoot 'bin'
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 
 if (!(Test-Path -LiteralPath $compiler)) {
-    throw '未找到 .NET Framework 4.x 编译器。请在 Windows 10/11 上运行此脚本。'
+    throw '.NET Framework 4.x compiler was not found.'
 }
+
+$assetFiles = @(Get-ChildItem -LiteralPath (Join-Path $projectRoot 'assets') -Filter '*.png' | Sort-Object Length -Descending)
+if ($assetFiles.Count -ne 2) {
+    throw 'Expected exactly two PNG files in the assets directory.'
+}
+
+$appFile = 'SakuraCat' + [char]0x60AC + [char]0x6D6E + [char]0x5F00 + [char]0x5173 + '.exe'
+$sourceFile = Join-Path $projectRoot 'src\SakuraCatFloat.cs'
+$wideAsset = $assetFiles[0].FullName
+$portraitAsset = $assetFiles[1].FullName
 
 New-Item -ItemType Directory -Path $outputDir -Force | Out-Null
 
@@ -18,13 +28,13 @@ $references = @(
 )
 
 $args = @('/nologo', '/target:winexe', '/platform:anycpu', '/optimize+')
-$args += '/out:' + (Join-Path $outputDir 'SakuraCat悬浮开关.exe')
-$args += '/resource:' + (Join-Path $projectRoot 'assets\SakuraCat花卉横向背景.png') + ',SakuraFloralWide.png'
-$args += '/resource:' + (Join-Path $projectRoot 'assets\SakuraCat花卉展开背景.png') + ',SakuraFloralPortrait.png'
+$args += '/out:' + (Join-Path $outputDir $appFile)
+$args += '/resource:' + $wideAsset + ',SakuraFloralWide.png'
+$args += '/resource:' + $portraitAsset + ',SakuraFloralPortrait.png'
 $args += $references | ForEach-Object { '/reference:' + $_ }
-$args += Join-Path $projectRoot 'src\SakuraCatFloat.cs'
+$args += $sourceFile
 
 & $compiler $args
-if ($LASTEXITCODE -ne 0) { throw '编译失败。' }
+if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 
-Write-Host "已生成：$(Join-Path $outputDir 'SakuraCat悬浮开关.exe')"
+Write-Host ("Built: " + (Join-Path $outputDir $appFile))
