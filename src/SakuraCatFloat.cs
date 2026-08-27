@@ -51,6 +51,7 @@ namespace SakuraCatFloat
         readonly DispatcherTimer autoHideTimer = new DispatcherTimer();
         Border shell;
         Border glassOverlay;
+        Border dockIndicator;
         Brush compactFloral;
         Brush expandedFloral;
         Grid panel;
@@ -139,8 +140,15 @@ namespace SakuraCatFloat
                     90)
             };
             var contentLayer = new Border { Padding = new Thickness(12, 8, 10, 8), Child = root };
+            dockIndicator = new Border {
+                Background = new SolidColorBrush(Color.FromArgb(232, 244, 126, 165)),
+                CornerRadius = new CornerRadius(3),
+                IsHitTestVisible = false,
+                Visibility = Visibility.Collapsed
+            };
             layers.Children.Add(glassOverlay);
             layers.Children.Add(contentLayer);
+            layers.Children.Add(dockIndicator);
             shell.Child = layers;
             Content = shell;
             SizeChanged += delegate {
@@ -370,6 +378,7 @@ namespace SakuraCatFloat
         void RevealDocked(bool animate)
         {
             if (dockEdge == DockEdge.None) return;
+            HideDockIndicator();
             var area = SystemParameters.WorkArea;
             if (dockEdge == DockEdge.Left) MoveLeft(area.Left, animate, true);
             else if (dockEdge == DockEdge.Top) MoveTop(area.Top, animate, true);
@@ -380,10 +389,40 @@ namespace SakuraCatFloat
         {
             if (dockEdge == DockEdge.None) return;
             CollapsePanelForDock();
+            ShowDockIndicator();
             var area = SystemParameters.WorkArea;
             if (dockEdge == DockEdge.Left) MoveLeft(area.Left - Width + DockRevealSize, animate, false);
             else if (dockEdge == DockEdge.Top) MoveTop(area.Top - Height + DockRevealSize, animate, false);
             else if (dockEdge == DockEdge.Right) MoveLeft(area.Right - DockRevealSize, animate, false);
+        }
+
+        void ShowDockIndicator()
+        {
+            if (dockIndicator == null || dockEdge == DockEdge.None) return;
+            dockIndicator.Visibility = Visibility.Visible;
+            if (dockEdge == DockEdge.Top)
+            {
+                dockIndicator.Width = 42;
+                dockIndicator.Height = 4;
+                dockIndicator.HorizontalAlignment = HorizontalAlignment.Center;
+                dockIndicator.VerticalAlignment = VerticalAlignment.Bottom;
+                dockIndicator.Margin = new Thickness(0, 0, 0, 2);
+            }
+            else
+            {
+                dockIndicator.Width = 4;
+                dockIndicator.Height = 34;
+                dockIndicator.VerticalAlignment = VerticalAlignment.Center;
+                dockIndicator.HorizontalAlignment = dockEdge == DockEdge.Left
+                    ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+                dockIndicator.Margin = dockEdge == DockEdge.Left
+                    ? new Thickness(0, 0, 2, 0) : new Thickness(2, 0, 0, 0);
+            }
+        }
+
+        void HideDockIndicator()
+        {
+            if (dockIndicator != null) dockIndicator.Visibility = Visibility.Collapsed;
         }
 
         void BeginManualDrag(MouseButtonEventArgs e)
