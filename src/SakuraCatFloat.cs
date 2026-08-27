@@ -15,6 +15,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -67,7 +68,9 @@ namespace SakuraCatFloat
         bool latencyRefreshing;
         bool hasCollapsedPosition;
         bool manualDragging;
-        bool clampingPosition;
+        Point dragStartCursor;
+        double dragStartLeft;
+        double dragStartTop;
         double collapsedTop;
         DockEdge dockEdge = DockEdge.None;
         string currentNode = "";
@@ -111,7 +114,6 @@ namespace SakuraCatFloat
                 autoHideTimer.Stop();
                 if (dockEdge != DockEdge.None && !shell.IsMouseOver && (nodes == null || !nodes.IsDropDownOpen)) HideDocked(true);
             };
-            LocationChanged += delegate { KeepManualDragInsideWorkArea(); };
         }
 
         void BuildUi()
@@ -152,7 +154,7 @@ namespace SakuraCatFloat
                 if (dockEdge != DockEdge.None) { autoHideTimer.Stop(); autoHideTimer.Start(); }
             };
 
-            var top = new Grid { Height = 50, Cursor = Cursors.SizeAll };
+            var top = new Grid { Height = 50, Cursor = Cursors.SizeAll, Background = Brushes.Transparent };
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             top.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(52) });
@@ -184,25 +186,16 @@ namespace SakuraCatFloat
             expandButton.Click += async delegate { TogglePanel(); if (expanded) await RefreshLatencyNodes(false); };
             Grid.SetColumn(expandButton, 3); top.Children.Add(expandButton);
 
-            top.MouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
-                if (e.OriginalSource is TextBlock || e.OriginalSource == top) {
+            PreviewMouseLeftButtonDown += delegate(object sender, MouseButtonEventArgs e) {
+                var dragPoint = e.GetPosition(this);
+                if (dragPoint.Y < 58 && dragPoint.X < 200) {
                     if (e.ClickCount == 2) OpenSakura();
-                    else {
-                        try {
-                            autoHideTimer.Stop();
-                            StopPositionAnimations();
-                            if (dockEdge != DockEdge.None) RevealDocked(false);
-                            manualDragging = true;
-                            DragMove();
-                        }
-                        catch { }
-                        finally {
-                            manualDragging = false;
-                            EvaluateDockPosition();
-                        }
-                    }
+                    else BeginManualDrag(e);
                 }
             };
+            MouseMove += delegate(object sender, MouseEventArgs e) { ContinueManualDrag(e); };
+            MouseLeftButtonUp += delegate(object sender, MouseButtonEventArgs e) { EndManualDrag(e); };
+            LostMouseCapture += delegate { CancelManualDrag(); };
             root.Children.Add(top);
 
             panel = BuildPanel();
@@ -393,10 +386,68 @@ namespace SakuraCatFloat
             else if (dockEdge == DockEdge.Right) MoveLeft(area.Right - DockRevealSize, animate, false);
         }
 
-        void KeepManualDragInsideWorkArea()
+        void BeginManualDrag(MouseButtonEventArgs e)
         {
-            if (!manualDragging || clampingPosition) return;
-            ClampFullyVisible(SystemParameters.WorkArea);
+            autoHideTimer.Stop();
+            timer.Stop();
+            StopPositionAnimations();
+            if (dockEdge != DockEdge.None) RevealDocked(false);
+            dragStartCursor = CursorPositionInDips();
+            dragStartLeft = Left;
+            dragStartTop = Top;
+            manualDragging = true;
+            Mouse.Capture(this, CaptureMode.SubTree);
+            e.Handled = true;
+        }
+
+        void ContinueManualDrag(MouseEventArgs e)
+        {
+            if (!manualDragging) return;
+            var cursor = CursorPositionInDips();
+            var area = SystemParameters.WorkArea;
+            double targetLeft = Math.Max(area.Left, Math.Min(dragStartLeft + cursor.X - dragStartCursor.X, area.Right - Width));
+            double targetTop = Math.Max(area.Top, Math.Min(dragStartTop + cursor.Y - dragStartCursor.Y, area.Bottom - Height));
+            if (Math.Abs(targetLeft - Left) < .1 && Math.Abs(targetTop - Top) < .1) return;
+            MoveWindowAtomically(targetLeft, targetTop);
+            e.Handled = true;
+        }
+
+        void EndManualDrag(MouseButtonEventArgs e)
+        {
+            if (!manualDragging) return;
+            manualDragging = false;
+            ReleaseMouseCapture();
+            EvaluateDockPosition();
+            timer.Start();
+            e.Handled = true;
+        }
+
+        void CancelManualDrag()
+        {
+            if (!manualDragging) return;
+            manualDragging = false;
+            EvaluateDockPosition();
+            timer.Start();
+        }
+
+        Point CursorPositionInDips()
+        {
+            NativePoint native;
+            if (!GetCursorPos(out native)) return new Point(0, 0);
+            var source = PresentationSource.FromVisual(this);
+            if (source == null || source.CompositionTarget == null) return new Point(native.X, native.Y);
+            return source.CompositionTarget.TransformFromDevice.Transform(new Point(native.X, native.Y));
+        }
+
+        void MoveWindowAtomically(double left, double top)
+        {
+            var source = PresentationSource.FromVisual(this);
+            var devicePoint = source != null && source.CompositionTarget != null
+                ? source.CompositionTarget.TransformToDevice.Transform(new Point(left, top))
+                : new Point(left, top);
+            var handle = new WindowInteropHelper(this).Handle;
+            SetWindowPos(handle, IntPtr.Zero, (int)Math.Round(devicePoint.X), (int)Math.Round(devicePoint.Y), 0, 0,
+                SetWindowPosNoSize | SetWindowPosNoZOrder | SetWindowPosNoActivate);
         }
 
         void ClampFullyVisible(Rect area)
@@ -404,12 +455,7 @@ namespace SakuraCatFloat
             double targetLeft = Math.Max(area.Left, Math.Min(Left, area.Right - Width));
             double targetTop = Math.Max(area.Top, Math.Min(Top, area.Bottom - Height));
             if (Math.Abs(targetLeft - Left) < .1 && Math.Abs(targetTop - Top) < .1) return;
-            clampingPosition = true;
-            try {
-                Left = targetLeft;
-                Top = targetTop;
-            }
-            finally { clampingPosition = false; }
+            MoveWindowAtomically(targetLeft, targetTop);
         }
 
         void StopPositionAnimations()
@@ -747,5 +793,18 @@ namespace SakuraCatFloat
 
         [DllImport("wininet.dll")]
         static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int dwBufferLength);
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct NativePoint { public int X; public int Y; }
+
+        const uint SetWindowPosNoSize = 0x0001;
+        const uint SetWindowPosNoZOrder = 0x0004;
+        const uint SetWindowPosNoActivate = 0x0010;
+
+        [DllImport("user32.dll")]
+        static extern bool GetCursorPos(out NativePoint point);
+
+        [DllImport("user32.dll")]
+        static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     }
 }
