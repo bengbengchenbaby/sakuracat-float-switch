@@ -83,7 +83,7 @@ namespace SakuraCatFloat
         const double DockRevealSize = 10;
         const int DockAnimationMilliseconds = 260;
 
-        enum DockEdge { None, Left, Top, Bottom }
+        enum DockEdge { None, Left, Top, Right }
 
         public FloatWindow()
         {
@@ -357,7 +357,7 @@ namespace SakuraCatFloat
             ClampFullyVisible(area);
             if (Left <= area.Left + DockThreshold) Dock(DockEdge.Left);
             else if (Top <= area.Top + DockThreshold) Dock(DockEdge.Top);
-            else if (Top + Height >= area.Bottom - DockThreshold) Dock(DockEdge.Bottom);
+            else if (Left + Width >= area.Right - DockThreshold) Dock(DockEdge.Right);
             else {
                 dockEdge = DockEdge.None;
                 autoHideTimer.Stop();
@@ -380,7 +380,7 @@ namespace SakuraCatFloat
             var area = SystemParameters.WorkArea;
             if (dockEdge == DockEdge.Left) MoveLeft(area.Left, animate, true);
             else if (dockEdge == DockEdge.Top) MoveTop(area.Top, animate, true);
-            else if (dockEdge == DockEdge.Bottom) MoveTop(area.Bottom - Height, animate, true);
+            else if (dockEdge == DockEdge.Right) MoveLeft(area.Right - Width, animate, true);
         }
 
         void HideDocked(bool animate)
@@ -390,7 +390,7 @@ namespace SakuraCatFloat
             var area = SystemParameters.WorkArea;
             if (dockEdge == DockEdge.Left) MoveLeft(area.Left - Width + DockRevealSize, animate, false);
             else if (dockEdge == DockEdge.Top) MoveTop(area.Top - Height + DockRevealSize, animate, false);
-            else if (dockEdge == DockEdge.Bottom) MoveTop(area.Bottom - DockRevealSize, animate, false);
+            else if (dockEdge == DockEdge.Right) MoveLeft(area.Right - DockRevealSize, animate, false);
         }
 
         void KeepManualDragInsideWorkArea()
